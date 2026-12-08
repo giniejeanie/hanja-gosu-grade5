@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>한자고수 연결 진단</title>
+<script src="./config.js"></script>
+<style>
+ body{font-family:-apple-system,'Apple SD Gothic Neo','Malgun Gothic',sans-serif;margin:0;padding:18px;background:#FAF5EC;color:#2b2622;line-height:1.55}
+ h1{font-size:19px;margin:0 0 4px} .m{color:#7a6f63;font-size:13px}
+ button{padding:12px 18px;border:0;border-radius:10px;background:#B6301F;color:#fff;font-size:15px;font-weight:700;margin:14px 8px 8px 0}
+ button.s{background:#e7dcc8;color:#2b2622}
+ pre{white-space:pre-wrap;word-break:break-all;background:#fff;border:1px solid #e7dcc8;border-radius:10px;padding:12px;font-size:12.5px}
+ .c{background:#fff;border:2px solid #B6301F;border-radius:10px;padding:12px;margin-top:10px;font-size:14px}
+</style></head><body>
+<h1>한자고수 연결 진단</h1>
+<div class="m">앱이 Apps Script 서버에 연결되는지 단계별로 확인해요. 아래 버튼을 누르고 결과를 알려 주세요.</div>
+<button id="run">진단 시작</button><button class="s" id="copy">결과 복사</button>
+<pre id="out">대기 중…</pre><div id="concl"></div>
+<script>
+const out=document.getElementById('out'),concl=document.getElementById('concl');let lines=[];
+const log=(s)=>{lines.push(s);out.textContent=lines.join('\n')};
+const url=(window.HANJA_CONFIG&&window.HANJA_CONFIG.API_URL)||'';
+const snip=(t)=>String(t).replace(/<[^>]*>/g,' ').replace(/\s+/g,' ').trim().slice(0,200);
+async function probe(label,fn){
+  try{const r=await fn();const t=await r.text();let j=null;try{j=JSON.parse(t)}catch(e){}
+    log(`${j&&j.ok?'✅':'❌'} ${label}: HTTP ${r.status}${r.redirected?' (리다이렉트됨)':''}`);
+    log(`   응답: ${snip(t)||'(비어 있음)'}`);return {ok:!!(j&&j.ok),text:t,status:r.status};}
+  catch(e){log(`❌ ${label}: 브라우저 오류 → ${e.name}: ${e.message}`);return {ok:false,err:e};}
+}
+document.getElementById('run').onclick=async()=>{
+  lines=[];concl.innerHTML='';
+  log('[1] 설정 확인');log('   페이지 주소: '+location.href);log('   API_URL: '+(url||'(없음)'));
+  if(!/^(https:\/\/script\.google\.com\/.+\/exec|http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/.*)$/.test(url)){concl.innerHTML='<div class="c"><b>결론:</b> config.js 의 API_URL 이 비어 있거나 형식이 달라요. https://script.google.com/macros/s/…/exec 로 끝나는 주소여야 해요.</div>';return;}
+  log('\n[2] POST (앱이 쓰는 방식)');
+  const post=await probe('POST ping',()=>fetch(url,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({action:'ping'}),redirect:'follow'}));
+  log('\n[3] GET (대체 방식, Code.gs 새 버전 필요)');
+  const get=await probe('GET ping',()=>fetch(url+'?api='+encodeURIComponent(JSON.stringify({action:'ping'})),{redirect:'follow'}));
+  log('\n[4] 네트워크 도달 여부 (응답을 읽지 않는 요청)');
+  let reach=false;try{await fetch(url,{mode:'no-cors'});reach=true;log('✅ 구글 서버까지는 도달해요');}catch(e){log('❌ 구글 서버에 도달하지 못해요: '+e.message)}
+  let c='';
+  if(post.ok){c='✅ 서버 연결이 정상이에요. 앱에서 안 되면 앱을 완전히 닫았다 열거나 index.html 이 최신인지 확인해 주세요.';}
+  else if(post.err&&!get.ok&&get.text&&/<html|<!doctype/i.test(get.text)){c='서버가 앱 화면(웹페이지)만 돌려줘요. <b>예전 Code.gs</b>가 배포돼 있을 가능성이 커요. 새 Code.gs 를 붙여넣고 배포 → 배포 관리 → 연필 → <b>새 버전</b> → 배포 하세요. (그래도 안 되면 액세스가 "모든 사용자"인지 확인)';}
+  else if(post.err&&get.ok){c='POST 만 브라우저가 막고 있어요(CORS). GET 은 돼요 → 저에게 이 결과를 알려 주세요. 앱을 GET 방식으로 바꿔 드릴게요.';}
+  else if(post.err&&reach){c='구글 서버에는 도달하지만 브라우저가 응답을 막아요(CORS). 보통 <b>배포의 액세스가 "모든 사용자"가 아닐 때</b> 생겨요. Apps Script → 배포 → 배포 관리 → 연필 → "액세스 권한이 있는 사용자"를 <b>모든 사용자</b>로 → 새 버전 배포.';}
+  else if(post.err&&!reach){c='구글 서버에 닿지 않아요. 인터넷 연결이나 차단 설정(광고 차단 앱 등)을 확인해 주세요.';}
+  else if(/doPost|함수를 찾을 수 없|not found/i.test(post.text||'')){c='서버가 <b>예전 Code.gs</b> 입니다(doPost 없음). 새 Code.gs 를 붙여넣고 배포 → 배포 관리 → 연필 → <b>새 버전</b> → 배포 하세요.';}
+  else if(/로그인|sign in|accounts\.google/i.test(post.text||'')){c='서버가 로그인 페이지를 돌려줘요. 배포의 액세스를 <b>모든 사용자</b>로 바꾸고 새 버전을 배포하세요.';}
+  else {c='서버가 JSON 이 아닌 응답을 줘요. 위 [응답] 내용을 저에게 알려 주세요.';}
+  concl.innerHTML='<div class="c"><b>결론:</b> '+c+'</div>';
+};
+document.getElementById('copy').onclick=()=>{navigator.clipboard&&navigator.clipboard.writeText(out.textContent+'\n'+concl.innerText).then(()=>alert('복사했어요'),()=>alert('복사 실패: 화면을 캡처해 주세요'))};
+</script></body></html>
